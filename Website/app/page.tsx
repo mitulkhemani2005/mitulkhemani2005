@@ -204,7 +204,7 @@ export default function Portfolio() {
             </div>
             <ProjectImage {...bharatDocs} />
             <div className="project-actions">
-              <a className="button button-glass" href="https://nda-converter.vercel.app/" target="_blank" rel="noreferrer">Open web app</a>
+              <a className="button button-glass" href="https://bharatdocs-lyart.vercel.app/" target="_blank" rel="noreferrer">Open web app</a>
               <a className="text-link" href={github + '/BharatDocs'} target="_blank" rel="noreferrer"><Github aria-hidden="true" size={16} /> View code</a>
             </div>
           </article>
