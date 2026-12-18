@@ -29,7 +29,7 @@ const projects = [
     repo: 'AI-Growth-Commerce-Agentic-Store',
     image: '/projects/nova.webp',
     alt: 'Nova’s public storefront with its shopping assistant entry point',
-    demo: { href: 'https://ai-growth-commerce-agentic-store.vercel.app/', label: 'View storefront' },
+    demo: { href: 'https://novaai.mitulkhemani.com/', label: 'View storefront' },
   },
   {
     id: 'ek-manch',
@@ -204,7 +204,7 @@ export default function Portfolio() {
             </div>
             <ProjectImage {...bharatDocs} />
             <div className="project-actions">
-              <a className="button button-glass" href="https://bharatdocs-lyart.vercel.app/" target="_blank" rel="noreferrer">Open web app</a>
+              <a className="button button-glass" href="https://bharatdocs.mitulkhemani.com/" target="_blank" rel="noreferrer">Open web app</a>
               <a className="text-link" href={github + '/BharatDocs'} target="_blank" rel="noreferrer"><Github aria-hidden="true" size={16} /> View code</a>
             </div>
           </article>
