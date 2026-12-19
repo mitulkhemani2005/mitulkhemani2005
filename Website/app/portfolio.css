@@ -212,6 +212,25 @@ a {
   justify-content: flex-end;
   min-height: 40px;
 }
+.network-art {
+  position: relative;
+  width: min(100%, clamp(360px, 38vw, 530px));
+  margin-inline: auto;
+  aspect-ratio: 1;
+}
+.network-portrait,
+.network-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.network-portrait {
+  pointer-events: none;
+  user-select: none;
+}
 .network-toggle {
   display: inline-flex;
   align-items: center;
@@ -226,9 +245,7 @@ a {
   border-radius: 50%;
 }
 .network-canvas {
-  display: block;
-  width: 100%;
-  height: clamp(290px, 32vw, 445px);
+  pointer-events: none;
 }
 
 .text-link,
@@ -1150,8 +1167,8 @@ a {
     max-width: 490px;
     margin: 29px auto 0;
   }
-  .network-canvas {
-    height: clamp(282px, 76vw, 360px);
+  .network-art {
+    width: min(100%, clamp(282px, 82vw, 400px));
   }
   .work,
   .experience,

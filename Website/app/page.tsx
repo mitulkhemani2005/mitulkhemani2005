@@ -247,7 +247,7 @@ export default function Portfolio() {
         <div className="about-layout" data-reveal>
           <div className="about-copy">
             <p className="section-copy about-lead">
-              I’m a final-year Electronics and Communication Engineering student at LNMIIT
+              Mitul Khemani
             </p>
             <p className="section-copy">
               I enjoy taking an idea from the first question or dataset through to a tool someone

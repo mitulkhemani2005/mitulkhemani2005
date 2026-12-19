@@ -1,49 +1,19 @@
 'use client'
 
 import { Pause, Play } from 'lucide-react'
+import Image from 'next/image'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import {
-  backward,
-  createNetwork,
-  forward,
-  layerSizes,
-  samples,
-  trainBatch,
-  type Network,
-} from './neural-network-model'
+import { createNetwork, trainBatch, type Network } from './neural-network-model'
 
 const phaseDuration = 3000
 const batchesPerCycle = 4
 type Phase = 'forward' | 'backward'
-type Training = {
-  network: Network
-  activations: number[][]
-  deltas: number[][]
-  previousWeights: number[][][] | null
-  previousBiases: number[][] | null
-  weightElapsed: number
-  sampleIndex: number
-  phase: Phase
-  elapsed: number
-}
-
+type Training = { network: Network; phase: Phase; elapsed: number }
 type Point = { x: number; y: number }
+type PortraitGraph = { paths: Point[][] }
 
 function createTraining(): Training {
-  const network = createNetwork()
-  const { input, target } = samples[0]
-  const activations = forward(network, input)
-  return {
-    network,
-    activations,
-    deltas: backward(network, activations, target),
-    previousWeights: null,
-    previousBiases: null,
-    weightElapsed: phaseDuration,
-    sampleIndex: 0,
-    phase: 'forward',
-    elapsed: 0,
-  }
+  return { network: createNetwork(), phase: 'forward', elapsed: 0 }
 }
 
 function advancePhase(training: Training) {
@@ -51,19 +21,140 @@ function advancePhase(training: Training) {
     training.phase = 'backward'
     return
   }
-  // Each visible cycle shows one example from the four-example batch. Every update
-  // below runs the actual full-batch forward and backward computations.
-  training.previousWeights = training.network.weights.map((layer) =>
-    layer.map((weights) => [...weights]),
-  )
-  training.previousBiases = training.network.biases.map((layer) => [...layer])
-  training.weightElapsed = 0
   for (let i = 0; i < batchesPerCycle; i++) trainBatch(training.network)
-  training.sampleIndex = (training.sampleIndex + 1) % samples.length
-  const sample = samples[training.sampleIndex]
-  training.activations = forward(training.network, sample.input)
-  training.deltas = backward(training.network, training.activations, sample.target)
   training.phase = 'forward'
+}
+
+function createPortraitGraph(image: HTMLImageElement): PortraitGraph | null {
+  const source = document.createElement('canvas')
+  source.width = image.naturalWidth
+  source.height = image.naturalHeight
+  const context = source.getContext('2d', { willReadFrequently: true })
+  if (!context) return null
+
+  context.drawImage(image, 0, 0)
+  const { data } = context.getImageData(0, 0, source.width, source.height)
+  const xStep = Math.max(38, Math.round(source.width / 20))
+  const yStep = Math.max(38, Math.round(source.height / 23))
+  const rows: Point[][] = []
+  let seed = 23
+  function random() {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    return seed / 4294967296
+  }
+
+  for (let y = yStep * 0.35; y < source.height - yStep * 0.15; y += yStep) {
+    const row: Point[] = []
+    for (let x = xStep * 0.45; x < source.width - xStep * 0.2; x += xStep) {
+      const sampleX = Math.max(
+        0,
+        Math.min(source.width - 1, Math.round(x + (random() - 0.5) * xStep * 0.35)),
+      )
+      const sampleY = Math.max(
+        0,
+        Math.min(source.height - 1, Math.round(y + (random() - 0.5) * yStep * 0.2)),
+      )
+      const alpha = data[(sampleY * source.width + sampleX) * 4 + 3]
+      if (alpha > 70) row.push({ x: sampleX / source.width, y: sampleY / source.height })
+    }
+    if (row.length >= 2) rows.push(row.sort((a, b) => a.x - b.x))
+  }
+
+  const origin = rows.findIndex((row) => row.length >= 5)
+  if (origin < 0 || rows.length - origin < 8) return null
+
+  const paths: Point[][] = []
+  const pathCount = 18
+  for (let index = 0; index < pathCount; index++) {
+    const firstRow = rows[origin]
+    let current = firstRow[Math.round((index / (pathCount - 1)) * (firstRow.length - 1))]
+    const path = [current]
+    for (let rowIndex = origin; rowIndex < rows.length - 1; rowIndex++) {
+      const candidates = [...rows[rowIndex + 1]]
+        .sort((a, b) => Math.abs(a.x - current.x) - Math.abs(b.x - current.x))
+        .slice(0, Math.min(4, rows[rowIndex + 1].length))
+      if (!candidates.length) break
+      current = candidates[Math.floor(random() * candidates.length)]
+      path.push(current)
+    }
+    if (path.length >= 8) paths.push(path)
+  }
+
+  return paths.length ? { paths } : null
+}
+
+function pointAlong(path: Point[], position: number, left: number, top: number, size: number) {
+  const scaled = Math.max(0, Math.min(0.999999, position)) * (path.length - 1)
+  const segment = Math.floor(scaled)
+  const amount = scaled - segment
+  const from = path[segment]
+  const to = path[segment + 1]
+  return {
+    x: left + (from.x + (to.x - from.x) * amount) * size,
+    y: top + (from.y + (to.y - from.y) * amount) * size,
+  }
+}
+
+function drawNetwork(
+  context: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  dpr: number,
+  graph: PortraitGraph | null,
+  training: Training,
+  still: boolean,
+) {
+  context.setTransform(dpr, 0, 0, dpr, 0, 0)
+  context.clearRect(0, 0, width, height)
+  if (!graph) return
+
+  const size = Math.min(width, height)
+  const left = (width - size) / 2
+  const top = (height - size) / 2
+  const forward = training.phase === 'forward'
+  const progress = still ? 0.5 : Math.min(0.999, training.elapsed / phaseDuration)
+  const directionProgress = forward ? progress : 1 - progress
+  const radius = Math.max(1.55, size / 185)
+  const pulseCount = graph.paths.length
+
+  graph.paths.forEach((path, index) => {
+    const position = (directionProgress + index / pulseCount) % 1
+    const point = pointAlong(path, position, left, top, size)
+    const trail = pointAlong(
+      path,
+      Math.max(0, Math.min(1, position + (forward ? -0.05 : 0.05))),
+      left,
+      top,
+      size,
+    )
+
+    context.beginPath()
+    context.moveTo(trail.x, trail.y)
+    context.lineTo(point.x, point.y)
+    context.lineWidth = Math.max(0.9, size / 460)
+    context.strokeStyle = `rgba(40, 37, 31, ${forward ? 0.6 : 0.52})`
+    context.stroke()
+
+    for (let trailIndex = 2; trailIndex >= 0; trailIndex--) {
+      const offset = trailIndex * 0.024
+      const trailPosition = position + (forward ? -offset : offset)
+      if (trailPosition < 0 || trailPosition > 1) continue
+      const signal = pointAlong(path, trailPosition, left, top, size)
+      context.globalAlpha = 1 - trailIndex * 0.27
+      context.beginPath()
+      context.arc(signal.x, signal.y, radius * (trailIndex === 0 ? 1.4 : 0.9), 0, Math.PI * 2)
+      context.fillStyle = '#f8f5ee'
+      context.fill()
+      context.lineWidth = Math.max(0.6, size / 700)
+      context.strokeStyle = '#28251f'
+      context.stroke()
+      context.beginPath()
+      context.arc(signal.x, signal.y, radius * 0.56, 0, Math.PI * 2)
+      context.fillStyle = '#28251f'
+      context.fill()
+    }
+    context.globalAlpha = 1
+  })
 }
 
 function motionSubscribe(callback: () => void) {
@@ -78,181 +169,37 @@ function serverMotionSnapshot() {
   return false
 }
 
-function edgePoint(from: Point, to: Point, progress: number) {
-  const t = progress
-  const inverse = 1 - t
-  const midpoint = (from.x + to.x) / 2
-  return {
-    x:
-      inverse ** 3 * from.x +
-      3 * inverse * inverse * t * midpoint +
-      3 * inverse * t * t * midpoint +
-      t ** 3 * to.x,
-    y: from.y + (to.y - from.y) * t * t * (3 - 2 * t),
-  }
-}
-
-function drawNetwork(
-  context: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-  dpr: number,
-  training: Training,
-  still: boolean,
-) {
-  context.setTransform(dpr, 0, 0, dpr, 0, 0)
-  context.clearRect(0, 0, width, height)
-  const compact = width < 460
-  const margin = compact ? 26 : 45
-  const radius = compact ? 17 : 23
-  const horizontal = (width - margin * 2) / (layerSizes.length - 1)
-  const top = compact ? 22 : 26
-  const bottom = height - (compact ? 22 : 26)
-  const center = (top + bottom) / 2
-  const gap = (bottom - top) / 3
-  const nodes = layerSizes.map((size, layer) =>
-    Array.from({ length: size }, (_, index) => ({
-      x: margin + layer * horizontal,
-      y: center + (index - (size - 1) / 2) * gap,
-    })),
-  )
-  const reverse = training.phase === 'backward'
-  const phaseProgress = still ? 0.5 : Math.min(0.999, training.elapsed / phaseDuration)
-  const span = phaseProgress * (layerSizes.length - 1)
-  const activeEdge = Math.min(layerSizes.length - 2, Math.floor(span))
-  const layerIndex = reverse ? layerSizes.length - 2 - activeEdge : activeEdge
-  const travel = span - Math.floor(span)
-  const selectedNeuronLayer = reverse ? layerIndex : layerIndex + 1
-  const selectedNeuronCount = layerSizes[selectedNeuronLayer]
-  const selectedNeuron = Math.min(
-    selectedNeuronCount - 1,
-    Math.floor(travel * selectedNeuronCount),
-  )
-  const signal = reverse ? '#65745b' : '#996139'
-  const progress = training.previousWeights
-    ? Math.min(1, training.weightElapsed / phaseDuration)
-    : 1
-  const easedProgress = progress * progress * (3 - 2 * progress)
-  const displayWeights = training.network.weights.map((layer, layerIndex) =>
-    layer.map((weights, toIndex) =>
-      weights.map((weight, fromIndex) => {
-        const previous = training.previousWeights?.[layerIndex][toIndex][fromIndex]
-        return previous === undefined ? weight : previous + (weight - previous) * easedProgress
-      }),
-    ),
-  )
-  const displayBiases = training.network.biases.map((layer, layerIndex) =>
-    layer.map((bias, neuron) => {
-      const previous = training.previousBiases?.[layerIndex][neuron]
-      return previous === undefined ? bias : previous + (bias - previous) * easedProgress
-    }),
-  )
-  const maxWeight = Math.max(1, ...displayWeights.flat(2).map(Math.abs))
-  context.lineCap = 'round'
-
-  displayWeights.forEach((layer, index) => {
-    layer.forEach((weights, toIndex) => {
-      weights.forEach((weight, fromIndex) => {
-        const from = nodes[index][fromIndex]
-        const to = nodes[index + 1][toIndex]
-        const strength = Math.min(1, Math.abs(weight) / maxWeight)
-        const active = index === layerIndex
-        const gradient = Math.abs(
-          training.deltas[index][toIndex] * training.activations[index][fromIndex],
-        )
-        const activation = Math.abs(training.activations[index][fromIndex] * weight)
-        const intensity = Math.min(1, (reverse ? gradient * 5 : activation) + 0.12)
-        const innerStart = { x: from.x + radius, y: from.y }
-        const innerEnd = { x: to.x - radius, y: to.y }
-        const selected = active && (reverse ? fromIndex : toIndex) === selectedNeuron
-        const mid = (innerStart.x + innerEnd.x) / 2
-        context.beginPath()
-        context.moveTo(innerStart.x, innerStart.y)
-        context.bezierCurveTo(mid, innerStart.y, mid, innerEnd.y, innerEnd.x, innerEnd.y)
-        context.lineWidth = 0.6 + strength * 1.1
-        context.strokeStyle = `rgba(116, 98, 77, ${0.16 + strength * 0.38})`
-        context.stroke()
-        if (active) {
-          context.globalAlpha = 0.18 + intensity * 0.5
-          context.lineWidth = 1 + intensity * 0.8
-          context.strokeStyle = signal
-          context.stroke()
-          if (!still) {
-            const point = edgePoint(innerStart, innerEnd, reverse ? 1 - travel : travel)
-            context.globalAlpha = 0.45 + intensity * 0.55
-            context.beginPath()
-            context.arc(point.x, point.y, 2 + intensity * 1.25, 0, Math.PI * 2)
-            context.fillStyle = signal
-            context.fill()
-          }
-          context.globalAlpha = 1
-        }
-        if (selected) {
-          const label = weight.toFixed(3)
-          const labelPoint = edgePoint(innerStart, innerEnd, 0.5)
-          context.font = `500 ${compact ? 9 : 10}px Inter, Arial, sans-serif`
-          context.textAlign = 'center'
-          context.textBaseline = 'middle'
-          const labelWidth = context.measureText(label).width
-          context.fillStyle = '#f8f5ee'
-          context.fillRect(labelPoint.x - labelWidth / 2 - 2, labelPoint.y - 7, labelWidth + 4, 14)
-          context.fillStyle = '#28251f'
-          context.fillText(label, labelPoint.x, labelPoint.y)
-        }
-      })
-    })
-  })
-
-  nodes.forEach((layer, index) => {
-    const highlighted = reverse ? index === layerIndex + 1 : index === layerIndex
-    layer.forEach((point, neuron) => {
-      context.beginPath()
-      context.arc(point.x, point.y, radius, 0, Math.PI * 2)
-      context.fillStyle = '#f8f5ee'
-      context.fill()
-      context.lineWidth = highlighted ? 1.6 : 1
-      context.strokeStyle = highlighted ? signal : '#a59b8a'
-      context.stroke()
-      if (highlighted) {
-        context.beginPath()
-        context.arc(point.x, point.y, radius + 4, 0, Math.PI * 2)
-        context.strokeStyle = reverse ? '#65745b45' : '#99613945'
-        context.lineWidth = 0.8
-        context.stroke()
-      }
-      const activation = training.activations[index][neuron]
-      context.textAlign = 'center'
-      context.textBaseline = 'middle'
-      context.font = `500 ${compact ? 10 : 13}px Inter, Arial, sans-serif`
-      context.fillStyle = '#28251f'
-      context.fillText(index === 0 ? String(activation) : activation.toFixed(2), point.x, point.y - 3)
-      if (index > 0) {
-        const bias = displayBiases[index - 1][neuron]
-        context.font = `500 ${compact ? 7 : 8}px Inter, Arial, sans-serif`
-        context.fillStyle = '#726b60'
-        context.fillText(
-          `b${bias >= 0 ? '+' : ''}${bias.toFixed(2)}`,
-          point.x,
-          point.y + 10,
-        )
-      }
-    })
-  })
-}
-
 export function NeuralNetwork() {
   const canvas = useRef<HTMLCanvasElement>(null)
   const figure = useRef<HTMLElement>(null)
-  const training = useRef(createTraining())
+  const portrait = useRef<HTMLImageElement>(null)
+  const graph = useRef<PortraitGraph | null>(null)
+  const training = useRef<Training>(createTraining())
   const reduced = useSyncExternalStore(motionSubscribe, motionSnapshot, serverMotionSnapshot)
+  const [portraitReady, setPortraitReady] = useState(false)
   const [userPlaying, setUserPlaying] = useState<boolean | null>(null)
   const playing = userPlaying ?? !reduced
+
+  useEffect(() => {
+    const image = portrait.current
+    if (!image) return
+    function buildGraph() {
+      const loadedImage = portrait.current
+      if (!loadedImage?.naturalWidth) return
+      graph.current = createPortraitGraph(loadedImage)
+      setPortraitReady(true)
+    }
+    if (image.complete) buildGraph()
+    else image.addEventListener('load', buildGraph)
+    return () => image.removeEventListener('load', buildGraph)
+  }, [])
 
   useEffect(() => {
     const element = canvas.current
     const wrapper = figure.current
     const context = element?.getContext('2d')
-    if (!element || !wrapper || !context) return
+    const portraitGraph = graph.current
+    if (!element || !wrapper || !context || !portraitReady || !portraitGraph) return
     const model = training.current
     let width = 0,
       height = 0,
@@ -263,19 +210,12 @@ export function NeuralNetwork() {
       last = 0
 
     function render() {
-      if (width && height) drawNetwork(context!, width, height, dpr, model, reduced)
+      if (width && height) drawNetwork(context!, width, height, dpr, portraitGraph, model, reduced)
     }
     function advance(delta: number) {
       model.elapsed += delta
-      if (model.previousWeights) {
-        model.weightElapsed = Math.min(phaseDuration, model.weightElapsed + delta)
-        if (model.weightElapsed === phaseDuration) {
-          model.previousWeights = null
-          model.previousBiases = null
-        }
-      }
-      if (model.elapsed >= phaseDuration) {
-        model.elapsed %= phaseDuration
+      while (model.elapsed >= phaseDuration) {
+        model.elapsed -= phaseDuration
         advancePhase(model)
       }
     }
@@ -335,20 +275,18 @@ export function NeuralNetwork() {
       intersection.disconnect()
       document.removeEventListener('visibilitychange', visibilityChanged)
     }
-  }, [playing, reduced])
+  }, [playing, portraitReady, reduced])
 
   return (
-    <figure
-      className="neural-network"
-      ref={figure}
-      aria-label="Animated neural network showing activations, biases, and changing connection weights"
-    >
+    <figure className="neural-network" ref={figure}>
       <div className="network-controls">
         <button
           className="network-toggle"
           type="button"
           onClick={() => setUserPlaying(!playing)}
-          aria-label={playing ? 'Pause neural network' : 'Resume neural network'}
+          aria-label={
+            playing ? 'Pause neural portrait animation' : 'Play neural portrait animation'
+          }
         >
           {playing ? (
             <Pause size={16} strokeWidth={1.7} aria-hidden="true" />
@@ -357,7 +295,20 @@ export function NeuralNetwork() {
           )}
         </button>
       </div>
-      <canvas className="network-canvas" ref={canvas} aria-hidden="true" />
+      <div className="network-art">
+        <Image
+          className="network-portrait"
+          ref={portrait}
+          src="/mitul-neural-face.webp"
+          alt="Black-and-white neural mesh portrait of Mitul Khemani"
+          width={1254}
+          height={1254}
+          sizes="(max-width: 739px) 76vw, (max-width: 1000px) 43vw, 445px"
+          unoptimized
+          priority
+        />
+        <canvas className="network-canvas" ref={canvas} aria-hidden="true" />
+      </div>
     </figure>
   )
 }
